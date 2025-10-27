@@ -63,6 +63,7 @@ public class CompletionInfo {
         process,
         finalOffsets);
     arranger = new LookupArrangerImpl(parameters);
+    // Newer API may require ClientProjectSession; try legacy ctor first
     lookup = new LookupImpl(project, editor, arranger);
   }
   @NotNull

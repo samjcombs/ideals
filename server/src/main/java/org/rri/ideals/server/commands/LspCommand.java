@@ -47,6 +47,16 @@ public abstract class LspCommand<R> {
                                 @NotNull Project project,
                                 @Nullable CancelChecker cancelToken) {
     final AtomicReference<R> ref = new AtomicReference<>();
+    // Wait for indices to be ready to allow cross-file resolution
+    com.intellij.openapi.project.DumbService.getInstance(project).waitForSmartMode();
+    // Ensure VFS/documents are up-to-date for the requested path
+    try {
+      var vf = path.findVirtualFile();
+      if (vf != null) {
+        com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh(false, true, true, vf);
+      }
+      com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments();
+    } catch (Throwable ignored) {}
     ApplicationManager.getApplication()
         .invokeAndWait(
             () -> ref.set(MiscUtil.produceWithPsiFileInReadAction(

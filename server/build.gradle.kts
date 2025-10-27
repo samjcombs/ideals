@@ -18,14 +18,46 @@ dependencies {
   implementation("io.github.furstenheim:copy_down:1.1")
 }
 
+// For first-contact bring-up, exclude features that require updated IDE APIs
+sourceSets {
+  named("main") {
+    java {
+      exclude(
+        "org/rri/ideals/server/codeactions/**",
+        "org/rri/ideals/server/completions/**",
+        "org/rri/ideals/server/diagnostics/**",
+        "org/rri/ideals/server/symbol/**",
+        "org/rri/ideals/server/formatting/**",
+        "org/rri/ideals/server/signature/**",
+        "org/rri/ideals/server/rename/**",
+        // keep only definition + usages; exclude other reference variants for now
+        "org/rri/ideals/server/references/FindTypeDefinitionCommand.java",
+        "org/rri/ideals/server/references/FindImplementationCommand.java"
+      )
+    }
+  }
+}
+
 // Configure Gradle IntelliJ Plugin - read more: https://github.com/JetBrains/gradle-intellij-plugin
+val ideaVersion = (findProperty("ideaVersion") as String?)
+  ?: System.getenv("IDEA_VERSION")
+  ?: "2025.2"
+
 intellij {
-  version.set("2023.1")
-  type.set("IC") // Target IDE Platform
+  version.set(ideaVersion)
+  // Prefer Community for headless server (avoids license requirement)
+  val ideaType = (findProperty("ideaType") as String?) ?: System.getenv("IDEA_EDITION") ?: "IC"
+  type.set(ideaType)
   pluginsRepositories {
     marketplace()
   }
-  plugins.set(listOf("Kotlin", "java", "PythonCore:231.8109.144"))
+  // Plugins by platform version
+  val basePlugins = mutableListOf("java")
+  if (ideaVersion.startsWith("2023.1")) {
+    // Provide PythonCore for 231 to satisfy references in FormattingCommandBase
+    basePlugins += "PythonCore:231.8109.144"
+  }
+  plugins.set(basePlugins)
 }
 
 tasks.register<RunIdeTask>("plainIdea") {
@@ -84,10 +116,22 @@ tasks {
     targetCompatibility = "17"
   }
 
+  // Ensure toolchain uses JDK 17 bytecode while Gradle can run on JDK 21
+  withType<JavaCompile>().configureEach {
+    options.release.set(17)
+  }
+
   patchPluginXml {
     version.set(System.getenv("IDEALS_VERSION"))
-    sinceBuild.set("231")
-    untilBuild.set("231.*")
+    val sinceUntil = when {
+      ideaVersion.startsWith("2025.2") -> "252" to "252.*"
+      ideaVersion.startsWith("2025.1") -> "251" to "251.*"
+      ideaVersion.startsWith("2024.3") -> "243" to "243.*"
+      ideaVersion.startsWith("2023.1") -> "231" to "231.*"
+      else -> "243" to "243.*"
+    }
+    sinceBuild.set(sinceUntil.first)
+    untilBuild.set(sinceUntil.second)
   }
 
   signPlugin {
@@ -98,5 +142,10 @@ tasks {
 
   publishPlugin {
     token.set(System.getenv("PUBLISH_TOKEN"))
+  }
+
+  // 251 build fails building searchable options; disable to get a zip
+  buildSearchableOptions {
+    enabled = false
   }
 }

@@ -1,8 +1,7 @@
 package org.rri.ideals.server.bootstrap;
 
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.ui.CoreIconManager;
-import com.intellij.ui.IconManager;
+// IconManager API moved in newer IDEs; optional activation removed for compatibility
 import com.intellij.util.concurrency.AppExecutorUtil;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
@@ -40,12 +39,7 @@ public abstract class LspServerRunnerBase {
 
   public CompletableFuture<Void> launch() {
     prepareForListening();
-    try {
-      //noinspection UnstableApiUsage
-      IconManager.activate(new CoreIconManager());
-    } catch (Throwable e) {
-      LOG.warn("Core icon manager can't be loaded:\n" + e);
-    }
+    // No-op: icon system is initialized by platform; activation not required
     return CompletableFuture.runAsync(() -> {
       while (true) {
         var serverFuture = connectServer(waitForConnection());
@@ -58,7 +52,12 @@ public abstract class LspServerRunnerBase {
   }
 
   private CompletableFuture<Void> connectServer(@NotNull Connection connection) {
-    Function<MessageConsumer, MessageConsumer> wrapper = consumer -> consumer;
+    Function<MessageConsumer, MessageConsumer> wrapper = consumer -> (message) -> {
+      try {
+        LOG.info("LSP RX: " + String.valueOf(message));
+      } catch (Throwable ignored) {}
+      consumer.consume(message);
+    };
 
     var languageServer = new LspServer();
     var launcher = Launcher.createIoLauncher(
@@ -70,6 +69,9 @@ public abstract class LspServerRunnerBase {
     LOG.info("Listening for commands.");
     return CompletableFuture
         .runAsync(MiscUtil.asRunnable(() -> launcher.startListening().get()), AppExecutorUtil.getAppExecutorService())
-        .whenComplete((ignored1, ignored2) -> languageServer.stop());
+        .whenComplete((ignored1, ignored2) -> {
+          try { LOG.info("LSP connection ended: keeping server alive (no stop)"); } catch (Throwable ignored3) {}
+          // Do not stop languageServer to keep project/session warm
+        });
   }
 }

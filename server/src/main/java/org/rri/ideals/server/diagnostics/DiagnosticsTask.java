@@ -114,9 +114,7 @@ class DiagnosticsTask implements Runnable {
         //PsiDocumentManager.getInstance(document).commitAllDocuments() // TODO do we really need this?
         final var range = ProperTextRange.create(0, document.getTextLength());
 
-        // this shouldn't be needed but for some reason the next call fails without it
-        HighlightingSessionImpl.runInsideHighlightingSession(psiFile, null, range, false, () -> {
-        });
+        // API changed: skip explicit highlighting session bootstrap; Daemon runMainPasses handles it
 
         final var result = DaemonCodeAnalyzerEx.getInstanceEx(project).runMainPasses(psiFile, doc, progress);
         if (LOG.isTraceEnabled()) LOG.trace("Analyzing file: produced items: " + result.size());

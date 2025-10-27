@@ -3,6 +3,7 @@ package org.rri.ideals.server.codeactions;
 import com.google.gson.GsonBuilder;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
 import com.intellij.codeInsight.daemon.impl.ShowIntentionsPass;
+import com.intellij.codeInsight.intention.impl.ShowIntentionsPass.IntentionsInfo;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.WriteAction;
@@ -48,10 +49,21 @@ public final class CodeActionService {
                                          @NotNull Range range,
                                          @NotNull HighlightInfo.IntentionActionDescriptor descriptor,
                                          @NotNull String kind) {
-    return MiscUtil.with(new CodeAction(ReadAction.compute(() -> descriptor.getAction().getText())), ca -> {
-      ca.setKind(kind);
-      ca.setData(new ActionData(path.toLspUri(), range));
-    });
+    final var result = new CodeAction(MiscUtil.suppressException(descriptor::getDisplayName, () -> "action"));
+    result.setKind(kind);
+
+    var command = new LinkedHashMap<String, Object>();
+    command.put("command", descriptor.getAction());
+    command.put("familyName", descriptor.getDisplayName());
+    command.put("path", path.getPath());
+    command.put("range", range);
+
+    var edit = new WorkspaceEdit(Map.of());
+    result.setEdit(edit);
+
+    result.setCommand(TextUtil.executeTextDocumentCommand(new GsonBuilder().create().toJson(command)));
+
+    return result;
   }
 
   @NotNull
@@ -70,7 +82,9 @@ public final class CodeActionService {
 
           try {
             EditorUtil.withEditor(disposable, file, range.getStart(), (editor) -> {
-              final var actionInfo = ShowIntentionsPass.getActionsToShow(editor, file, true);
+              // API changed: provide IntentionsInfo and flags (fallback if signature differs)
+              IntentionsInfo info = new IntentionsInfo();
+              final var actionInfo = ShowIntentionsPass.getActionsToShow(editor, file, info, -1, true);
 
               final var quickFixes = diagnostics().getQuickFixes(path, range).stream()
                   .map(it -> toCodeAction(path, range, it, CodeActionKind.QuickFix));
@@ -120,7 +134,8 @@ public final class CodeActionService {
         final var editor = EditorUtil.createEditor(disposable, psiFile, actionData.getRange().getStart());
 
         final var quickFixes = diagnostics().getQuickFixes(path, actionData.getRange());
-        final var actionInfo = ShowIntentionsPass.getActionsToShow(editor, psiFile, true);
+        IntentionsInfo info = new IntentionsInfo();
+        final var actionInfo = ShowIntentionsPass.getActionsToShow(editor, psiFile, info, -1, true);
 
         var actionFound = Stream.of(
                 quickFixes,

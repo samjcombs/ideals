@@ -4,8 +4,7 @@ import com.intellij.application.options.CodeStyle;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.codeStyle.CodeStyleSettings;
 import com.intellij.psi.codeStyle.CodeStyleSettingsManager;
-import com.jetbrains.python.PythonLanguage;
-import com.jetbrains.python.formatter.PyCodeStyleSettings;
+// Python plugin classes are optional; guarded below
 import org.eclipse.lsp4j.FormattingOptions;
 import org.eclipse.lsp4j.TextEdit;
 import org.jetbrains.annotations.NotNull;
@@ -27,11 +26,17 @@ public abstract class FormattingCommandBase extends LspCommand<List<? extends Te
         CodeStyleSettingsManager.getInstance().cloneSettings(CodeStyle.getSettings(copy));
     var indentOptions = codeStyleSettings.getIndentOptionsByFile(copy);
     try {
-      if (copy.getLanguage().equals(PythonLanguage.getInstance())) {
-        codeStyleSettings.getCustomSettings(PyCodeStyleSettings.class).BLANK_LINE_AT_FILE_END =
-            formattingOptions.isInsertFinalNewline();
+      // Reflective access to avoid hard dependency when Python plugin is absent
+      Class<?> pyLangClass = Class.forName("com.jetbrains.python.PythonLanguage");
+      Object pyLang = pyLangClass.getMethod("getInstance").invoke(null);
+      if (copy.getLanguage().equals(pyLang)) {
+        Class<?> pySettings = Class.forName("com.jetbrains.python.formatter.PyCodeStyleSettings");
+        @SuppressWarnings("unchecked")
+        Object settings = codeStyleSettings.getCustomSettings((Class) pySettings);
+        settings.getClass().getField("BLANK_LINE_AT_FILE_END").setBoolean(settings, formattingOptions.isInsertFinalNewline());
       }
-    } catch (NoClassDefFoundError ignored) {
+    } catch (Throwable ignored) {
+      // Python plugin not available or API changed; ignore
     }
 
     indentOptions.TAB_SIZE = formattingOptions.getTabSize();

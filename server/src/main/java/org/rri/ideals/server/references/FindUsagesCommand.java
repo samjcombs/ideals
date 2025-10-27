@@ -70,6 +70,7 @@ public class FindUsagesCommand extends LspCommand<List<? extends Location>> {
 
   @Override
   protected @NotNull List<? extends Location> execute(@NotNull ExecutorContext ctx) {
+    long startedAtMs = System.currentTimeMillis();
     PsiFile file = ctx.getPsiFile();
     Document doc = MiscUtil.getDocument(file);
     if (doc == null) {
@@ -80,10 +81,34 @@ public class FindUsagesCommand extends LspCommand<List<? extends Location>> {
       var target = EditorUtil.computeWithEditor(disposable, file, pos,
           editor -> TargetElementUtil.findTargetElement(editor, TargetElementUtil.getInstance().getAllAccepted()));
 
+      // Fallback: resolve direct PSI reference at caret (helps for Groovy properties)
       if (target == null) {
+        int offset = org.rri.ideals.server.util.MiscUtil.positionToOffset(doc, pos);
+        PsiReference ref = file.findReferenceAt(offset);
+        if (ref != null) {
+          var resolved = ref.resolve();
+          if (resolved != null) {
+            target = resolved;
+          } else {
+            var candidates = TargetElementUtil.getInstance().getTargetCandidates(ref);
+            if (!candidates.isEmpty()) {
+              target = candidates.iterator().next();
+            }
+          }
+        }
+      }
+
+      if (target == null) {
+        LOG.info("GR resolved no target; returning 0 results");
         return List.of();
       }
-      return findUsages(ctx.getProject(), target, ctx.getCancelToken());
+      try {
+        LOG.info("GR target: " + target + " in file=" + (target.getContainingFile() != null ? target.getContainingFile().getVirtualFile() : "<none>"));
+      } catch (Throwable ignored) {}
+      List<? extends Location> out = findUsages(ctx.getProject(), target, ctx.getCancelToken());
+      long elapsed = System.currentTimeMillis() - startedAtMs;
+      try { LOG.info("GR results: " + out.size() + " in " + elapsed + "ms"); } catch (Throwable ignored) {}
+      return out;
     } finally {
       Disposer.dispose(disposable);
     }
@@ -92,43 +117,14 @@ public class FindUsagesCommand extends LspCommand<List<? extends Location>> {
   private static @NotNull List<@NotNull Location> findUsages(@NotNull Project project,
                                                              @NotNull PsiElement target,
                                                              @Nullable CancelChecker cancelToken) {
-    var manager = ((FindManagerImpl) FindManager.getInstance(project)).getFindUsagesManager();
-    var handler = manager.getFindUsagesHandler(target, FindUsagesHandlerFactory.OperationMode.USAGES_WITH_DEFAULT_OPTIONS);
-    List<Location> result;
-    if (handler != null) {
-      var dialog = handler.getFindUsagesDialog(false, false, false);
-      dialog.close(DialogWrapper.OK_EXIT_CODE);
-      var options = dialog.calcFindUsagesOptions();
-      PsiElement[] primaryElements = handler.getPrimaryElements();
-      PsiElement[] secondaryElements = handler.getSecondaryElements();
-      UsageSearcher searcher = createUsageSearcher(primaryElements, secondaryElements, handler, options, project);
-      Set<Location> saver = ContainerUtil.newConcurrentSet();
-      searcher.generate(usage -> {
-        if (cancelToken != null) {
-          try {
-            cancelToken.checkCanceled();
-          } catch (CancellationException e) {
-            return false;
-          }
-        }
-        if (usage instanceof final UsageInfo2UsageAdapter ui2ua && !ui2ua.isNonCodeUsage()) {
-          var elem = ui2ua.getElement();
-          var loc = MiscUtil.psiElementToLocation(elem);
-          if (loc != null) {
-            saver.add(loc);
-          }
-        }
-        return true;
-      });
-      result = new ArrayList<>(saver);
-    } else {
-      result = ReferencesSearch.search(target).findAll().stream()
-          .map(PsiReference::getElement)
-          .map(MiscUtil::psiElementToLocation)
-          .filter(Objects::nonNull)
-          .collect(Collectors.toList());
-    }
-    return result;
+    // Headless-safe implementation:
+    // Many FindUsages handlers construct Swing dialogs to calculate options, which fails in headless mode.
+    // To guarantee reliability, use the platform ReferencesSearch which does not require UI.
+    return ReferencesSearch.search(target).findAll().stream()
+        .map(PsiReference::getElement)
+        .map(MiscUtil::psiElementToLocation)
+        .filter(Objects::nonNull)
+        .collect(Collectors.toList());
   }
 
   // Took this function from com.intellij.find.findUsages.FindUsagesManager.

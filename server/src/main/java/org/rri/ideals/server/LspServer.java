@@ -148,23 +148,20 @@ public class LspServer implements LanguageServer, LanguageClientAware, LspSessio
   }
 
   public CompletableFuture<Object> shutdown() {
-    return CompletableFuture.supplyAsync(() -> {
-      stop();
-      return null;
-    });
+    LOG.info("🔥 LSP SHUTDOWN CALLED - Ignoring to keep server alive");
+    // Ignore shutdown to keep project/session warm for subsequent requests
+    return CompletableFuture.completedFuture(null);
   }
 
   public void exit() {
-    stop();
+    LOG.info("🔥 LSP EXIT CALLED - Ignoring to keep server alive");
+    // No-op: keep server running for TCP clients that reconnect frequently
   }
 
   public void stop() {
-    messageBusConnection.disconnect();
-
-    if (project != null) {
-      ProjectService.getInstance().closeProject(project);
-      this.project = null;
-    }
+    LOG.info("🔥 LSP STOP CALLED - Keeping project alive (no dispose)");
+    try { messageBusConnection.disconnect(); } catch (Throwable ignored) {}
+    // Intentionally keep 'project' open to avoid expensive reopen and flakiness on reconnect
   }
 
   @Override
